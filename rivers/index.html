@@ -28,6 +28,9 @@ label.tg input{width:18px;height:18px;margin:0}
 .note{font-size:12px;color:var(--mute);margin-top:10px;border-top:1px solid var(--line);padding-top:8px}
 .note a{color:inherit}
 #toggle{display:none}
+.muted{filter:saturate(.45) brightness(1.2) contrast(.78)}
+.base{display:flex;gap:14px;flex-wrap:wrap}
+.base label{display:flex;gap:6px;align-items:center;min-height:30px;cursor:pointer}
 .pop h3{margin:0 0 2px;font-size:15px}
 .pop .meta{color:var(--mute);font-size:12px;margin-bottom:6px}
 .pop .val{font-size:16px;font-weight:600}
@@ -51,6 +54,12 @@ label.tg input{width:18px;height:18px;margin:0}
   <div class="body">
     <label class="tg"><input type="checkbox" id="lyrL" checked> River levels</label>
     <label class="tg"><input type="checkbox" id="lyrR"> Rainfall, latest 15 minutes</label>
+    <label class="tg"><input type="checkbox" id="inact"> Show gauges with no reading in the last 24 hours</label>
+    <h2>Base map</h2>
+    <div class="base">
+      <label><input type="radio" name="base" value="colour" checked> Coloured relief, muted</label>
+      <label><input type="radio" name="base" value="grey"> Grey relief</label>
+    </div>
     <h2>River level against the station's typical range</h2>
     <div class="key">
       <span class="dot" style="background:var(--c0)"></span><span>Below typical range</span>
@@ -58,7 +67,7 @@ label.tg input{width:18px;height:18px;margin:0}
       <span class="dot" style="background:var(--c2)"></span><span>Above typical range</span>
       <span class="dot" style="background:var(--c3)"></span><span>At or above highest level in the available record</span>
       <span class="dot" style="background:var(--cn)"></span><span>No typical range available</span>
-      <span class="dot stale"></span><span>No reading in the last 24 hours</span>
+      <span class="dot stale" id="staleKey" hidden></span><span id="staleTxt" hidden>No reading in the last 24 hours</span>
     </div>
     <h2 id="rainKeyH" hidden>Rainfall</h2>
     <div class="key" id="rainKey" hidden>
@@ -108,7 +117,15 @@ const fmtT = t => new Date(t).toLocaleString('en-GB', { day: 'numeric', month: '
 const status = (id, cls, txt) => { const e = document.getElementById(id); e.className = cls; e.textContent = txt; };
 
 const map = L.map('map', { preferCanvas: true, minZoom: 5, maxZoom: 13, zoomSnap: 0.5 }).setView([54.6, -3.2], 6);
-GBRelief.layer('grey', { maxZoom: 13 }).addTo(map);
+const bases = {
+  colour: GBRelief.layer('relief', { maxZoom: 13, className: 'muted' }),
+  grey: GBRelief.layer('grey', { maxZoom: 13 })
+};
+let base = bases.colour.addTo(map);
+for (const r of document.querySelectorAll('input[name=base]')) r.addEventListener('change', e => {
+  map.removeLayer(base); base = bases[e.target.value].addTo(map); base.bringToBack();
+});
+let showInactive = false;
 const lyrL = L.layerGroup().addTo(map), lyrR = L.layerGroup();
 const renderer = L.canvas({ padding: 0.3 });
 
@@ -135,10 +152,17 @@ function style(s) {
   }
   if (stale) return { radius: 3.5, color: NONE, weight: 1.5, fillColor: '#fff', fillOpacity: 0.9, opacity: 0.8 };
   const c = classify(s, r.v);
-  return { radius: c >= 2 ? 6 : 4.5, color: 'rgba(0,0,0,.45)', weight: 0.6, fillColor: c < 0 ? NONE : COL[c], fillOpacity: 0.95 };
+  return { radius: c >= 2 ? 6 : 4.5, color: 'rgba(20,25,35,.75)', weight: 0.9, fillColor: c < 0 ? NONE : COL[c], fillOpacity: 0.95 };
 }
 
-function restyle() { for (const m of markers) m.setStyle(style(m.st)); }
+function isStale(s) { const r = live[s.src + ':' + s.key]; return !r || Date.now() - Date.parse(r.t) > STALE; }
+function restyle() {
+  for (const m of markers) {
+    const g = m.st.kind === 'R' ? lyrR : lyrL, show = showInactive || !isStale(m.st);
+    if (show) { m.setStyle(style(m.st)); if (!g.hasLayer(m)) g.addLayer(m); }
+    else if (g.hasLayer(m)) g.removeLayer(m);
+  }
+}
 
 function build() {
   for (const s of ST.stations) {
@@ -146,7 +170,6 @@ function build() {
     m.st = s;
     m.bindPopup(() => popup(s), { maxWidth: 340, minWidth: 300 });
     m.on('popupopen', e => chart(s, e.popup));
-    (s.kind === 'R' ? lyrR : lyrL).addLayer(m);
     markers.push(m);
   }
 }
@@ -286,6 +309,10 @@ async function refresh() {
   document.getElementById('updated').textContent = 'Updated ' + new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + '; refreshes every 15 minutes.';
 }
 
+document.getElementById('inact').addEventListener('change', e => {
+  showInactive = e.target.checked; restyle();
+  document.getElementById('staleKey').hidden = document.getElementById('staleTxt').hidden = !showInactive;
+});
 document.getElementById('lyrL').addEventListener('change', e => e.target.checked ? lyrL.addTo(map) : lyrL.remove());
 document.getElementById('lyrR').addEventListener('change', e => {
   e.target.checked ? lyrR.addTo(map) : lyrR.remove();
