@@ -154,7 +154,9 @@ function build() {
 function basis(s) {
   if (s.kind === 'R') return 'Rainfall total for the 15 minutes ending at the time shown.';
   if (s.lo == null) return s.src === 'NRW' ? 'Typical range not yet calculated for this station.' : 'No typical range is available for this station.';
-  if (s.src === 'EA') return 'Typical range and highest reading on record as published by the Environment Agency.';
+  if (s.src === 'EA') return s.sampled
+    ? `Typical range = 5th to 95th percentiles of 15-minute readings on ${s.sampled} days, one a week over the past year (Environment Agency daily archive); the EA publishes no range for this station.`
+    : 'Typical range and highest reading on record as published by the Environment Agency.';
   if (s.src === 'SEPA') return `Typical range = 5th to 95th percentiles of daily mean level since ${s.since} (SEPA data). Highest = largest annual maximum in SEPA's record.`;
   return 'Typical range = 5th to 95th percentiles of 15-minute readings over the past 12 months (NRW data). Highest = 12-month maximum; the live NRW service carries no longer record.';
 }

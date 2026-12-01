@@ -13,6 +13,7 @@ R = 'raw'
 out = []
 
 # ---------------- England ----------------
+EAS = json.load(open(f'{R}/ea_arch/vals.json')) if os.path.exists(f'{R}/ea_arch/vals.json') else {}
 ea = json.load(open('/tmp/ea_full.json'))['items']
 for s in ea:
     ms = s.get('measures') or []
@@ -33,6 +34,12 @@ for s in ea:
         o.update(lo=lo, hi=hi)
         if isinstance(rec, (int, float)) and rec > hi:
             o.update(rec=rec, recNote=recd)
+    elif os.path.exists(f'{R}/ea_arch/vals.json'):
+        v = np.array(EAS.get(key, []), float)
+        if len(v) >= 96 * 30:
+            p5, p95 = np.percentile(v, [5, 95])
+            if p95 > p5:
+                o.update(lo=round(float(p5), 3), hi=round(float(p95), 3), sampled=int(round(len(v) / 96)))
     out.append(o)
 
 rain = json.load(open('/tmp/ea_rain_st.json'))['items']
