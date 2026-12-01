@@ -53,7 +53,12 @@ label.tg input{width:18px;height:18px;margin:0}
   <p class="sub">Great Britain, latest readings from the three national monitoring networks. <span id="updated"></span></p>
   <div class="body">
     <label class="tg"><input type="checkbox" id="lyrL" checked> River levels</label>
-    <label class="tg"><input type="checkbox" id="lyrR"> Rainfall, latest 15 minutes</label>
+    <label class="tg"><input type="checkbox" id="lyrR"> Rainfall</label>
+    <div class="base" id="rainMode" hidden>
+      <label><input type="radio" name="rmode" value="h24" checked> Past 24 hours</label>
+      <label><input type="radio" name="rmode" value="h1"> Past hour</label>
+      <label><input type="radio" name="rmode" value="v"> Latest 15 minutes</label>
+    </div>
     <label class="tg"><input type="checkbox" id="inact"> Show gauges with no reading in the last 24 hours</label>
     <h2>Base map</h2>
     <div class="base">
@@ -67,13 +72,17 @@ label.tg input{width:18px;height:18px;margin:0}
       <span class="dot" style="background:var(--c2)"></span><span>Above typical range</span>
       <span class="dot" style="background:var(--c3)"></span><span>At or above highest level in the available record</span>
       <span class="dot" style="background:var(--cn)"></span><span>No typical range available</span>
+      <svg width="14" height="14" viewBox="0 0 14 14" style="justify-self:center"><path d="M7 1 13 12H1z" fill="#8fb0c9" stroke="#1b2430" stroke-width=".9"/></svg><span>Rising: up 2 cm or more over about 3 hours</span>
+      <svg width="14" height="14" viewBox="0 0 14 14" style="justify-self:center"><path d="M7 13 13 2H1z" fill="#8fb0c9" stroke="#1b2430" stroke-width=".9"/></svg><span>Falling: down 2 cm or more over about 3 hours</span>
       <span class="dot stale" id="staleKey" hidden></span><span id="staleTxt" hidden>No reading in the last 24 hours</span>
     </div>
     <h2 id="rainKeyH" hidden>Rainfall</h2>
     <div class="key" id="rainKey" hidden>
       <span class="dot" style="background:#fff;border-color:var(--rain);width:7px;height:7px"></span><span>None</span>
-      <span class="dot" style="background:var(--rain);width:11px;height:11px"></span><span>0.2–1 mm</span>
-      <span class="dot" style="background:var(--rain);width:18px;height:18px"></span><span>4 mm or more</span>
+      <span class="dot" style="background:var(--rain);width:18px;height:18px"></span><span>Circle area grows with the total</span>
+    </div>
+    <p class="note" id="rainNote" hidden style="border:0;margin-top:4px;padding:0"></p>
+    <div hidden>
     </div>
     <h2>Sources</h2>
     <div class="src">
@@ -92,7 +101,7 @@ label.tg input{width:18px;height:18px;margin:0}
 <script src="https://timdaw37.github.io/gb-relief/gbrelief.js"></script>
 <script>
 {
-const RELAY = 'https://gb-rivers-relay.tim-daw.workers.dev';   // NRW relay (Cloudflare Worker)
+const RELAY = 'https://gb-rivers-relay.tim-daw.workers.dev';   // GB Rivers Worker: /now summary, NRW relay
 const EA = 'https://environment.data.gov.uk/flood-monitoring';
 const SEPA = 'https://timeseries.sepa.org.uk/KiWIS/KiWIS?service=kisters&type=queryServices&datasource=0&format=json';
 const TIMEOUT = 20000, REFRESH = 15 * 60e3, STALE = 24 * 3600e3;
@@ -128,6 +137,23 @@ for (const r of document.querySelectorAll('input[name=base]')) r.addEventListene
 let showInactive = false;
 const lyrL = L.layerGroup().addTo(map), lyrR = L.layerGroup();
 const renderer = L.canvas({ padding: 0.3 });
+// Triangles for rising and falling gauges, drawn on the same canvas as the circles.
+L.Canvas.include({
+  _updateTri(layer) {
+    if (!this._drawing || layer._empty()) return;
+    const p = layer._point, ctx = this._ctx, r = Math.max(Math.round(layer._radius), 1) * 1.35, up = layer.options.dir > 0;
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y + (up ? -r : r));
+    ctx.lineTo(p.x + r * 0.95, p.y + (up ? r * 0.75 : -r * 0.75));
+    ctx.lineTo(p.x - r * 0.95, p.y + (up ? r * 0.75 : -r * 0.75));
+    ctx.closePath();
+    this._fillStroke(ctx, layer);
+  }
+});
+const Sym = L.CircleMarker.extend({
+  _updatePath() { if (this.options.dir) this._renderer._updateTri(this); else this._renderer._updateCircle(this); }
+});
+let rainMode = 'h24', summary = false;   // summary: readings came from the Worker's /now file
 
 let ST = null;                 // static station table
 const live = {};               // key -> {v, t}
@@ -145,14 +171,16 @@ function style(s) {
   const r = live[s.src + ':' + s.key];
   const stale = !r || Date.now() - Date.parse(r.t) > STALE;
   if (s.kind === 'R') {
-    const mm = r && !stale ? r.v : null;
+    const mm = r && !stale ? (summary ? r[rainMode] : r.v) : null;
     if (mm == null) return { radius: 2.5, color: NONE, weight: 1, fillOpacity: 0, opacity: 0.5 };
     if (mm <= 0) return { radius: 2.5, color: RAIN, weight: 1, fillOpacity: 0, opacity: 0.8 };
-    return { radius: Math.min(14, 3 + 4 * Math.sqrt(mm)), color: '#075f5f', weight: 0.6, fillColor: RAIN, fillOpacity: 0.75 };
+    const k = rainMode === 'h24' && summary ? 2.2 : 4;
+    return { radius: Math.min(16, 3 + k * Math.sqrt(mm)), color: '#075f5f', weight: 0.6, fillColor: RAIN, fillOpacity: 0.75, dir: 0 };
   }
-  if (stale) return { radius: 3.5, color: NONE, weight: 1.5, fillColor: '#fff', fillOpacity: 0.9, opacity: 0.8 };
+  if (stale) return { radius: 3.5, color: NONE, weight: 1.5, fillColor: '#fff', fillOpacity: 0.9, opacity: 0.8, dir: 0 };
   const c = classify(s, r.v);
-  return { radius: c >= 2 ? 6 : 4.5, color: 'rgba(20,25,35,.75)', weight: 0.9, fillColor: c < 0 ? NONE : COL[c], fillOpacity: 0.95 };
+  const dir = r.d == null ? 0 : r.d >= 0.02 ? 1 : r.d <= -0.02 ? -1 : 0;
+  return { radius: c >= 2 ? 6 : 4.5, color: 'rgba(20,25,35,.75)', weight: 0.9, fillColor: c < 0 ? NONE : COL[c], fillOpacity: 0.95, dir };
 }
 
 function isStale(s) { const r = live[s.src + ':' + s.key]; return !r || Date.now() - Date.parse(r.t) > STALE; }
@@ -166,7 +194,7 @@ function restyle() {
 
 function build() {
   for (const s of ST.stations) {
-    const m = L.circleMarker([s.lat, s.lon], { renderer, ...style(s) });
+    const m = new Sym([s.lat, s.lon], { renderer, ...style(s) });
     m.st = s;
     m.bindPopup(() => popup(s), { maxWidth: 340, minWidth: 300 });
     m.on('popupopen', e => chart(s, e.popup));
@@ -200,6 +228,10 @@ function popup(s) {
     val = `<span class="val">${esc(r.v.toFixed(s.kind === 'R' ? 1 : 2))} ${u}</span>` +
       (c >= 0 ? `<span class="cat" style="background:${COL[c]};color:${c === 1 ? '#13304a' : '#fff'}">${CAT[c]}</span>` : '') +
       `<div class="meta">${esc(fmtT(r.t))}${old ? ' (more than 24 hours old, not classified)' : ''}</div>`;
+    if (s.kind === 'L' && r.d != null && !old)
+      val += `<div class="meta">Change over about 3 hours: ${r.d > 0 ? '+' : ''}${r.d.toFixed(2)} m</div>`;
+    if (s.kind === 'R' && summary && !old)
+      val += `<div class="meta">Past hour ${r.h1.toFixed(1)} mm · past 24 hours ${r.h24.toFixed(1)} mm${rainPartial()}</div>`;
   }
   const range = s.kind === 'L' && s.lo != null
     ? `<div class="meta">Typical range ${s.lo.toFixed(2)}–${s.hi.toFixed(2)} m${s.rec != null ? `; highest ${s.rec.toFixed(2)} m${s.recNote ? ' (' + esc(s.recNote) + ')' : ''}` : ''}</div>` : '';
@@ -299,7 +331,36 @@ async function loadNRW() {
   return n;
 }
 
+// The Worker's /now file holds every reading plus 3-hour changes and rain totals, in one request.
+let rainSince = null;
+function rainPartial() {
+  return rainSince && Date.now() - rainSince < 24 * 3600e3 ? ` (totals since ${new Date(rainSince).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })})` : '';
+}
+async function loadSummary() {
+  const d = await getJSON(`${RELAY}/now`);
+  const age = Date.now() - d.t * 60000;
+  if (age > 45 * 60e3) throw new Error('summary is ' + Math.round(age / 60000) + ' minutes old');
+  for (const k in live) delete live[k];
+  const iso = m => new Date(m * 60000).toISOString();
+  for (const [k, [v, t, dd]] of Object.entries(d.r)) live[k] = { v, t: iso(t), d: dd };
+  for (const [k, [v, t, h1, h24]] of Object.entries(d.rain)) live[k] = { v, t: iso(t), h1, h24 };
+  rainSince = d.rainSince * 60000;
+  for (const [k, x] of Object.entries(d.src)) {
+    if (x.ok) status('s' + k, 'ok', `${x.n.toLocaleString()} readings`);
+    else status('s' + k, 'bad', `unavailable at last collection (${x.err}); older readings kept`);
+  }
+  summary = true;
+  return new Date(d.t * 60000);
+}
+
 async function refresh() {
+  try {
+    const t = await loadSummary();
+    restyle(); setRainUI();
+    document.getElementById('updated').textContent = 'Readings collected ' + t.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + '; refreshes every 15 minutes.';
+    return;
+  } catch (e) { summary = false; setRainUI(); }
+  // Fallback: ask each agency directly (no trends or rain totals).
   const jobs = { EA: loadEA, SEPA: loadSEPA, NRW: loadNRW };
   await Promise.all(Object.entries(jobs).map(async ([k, f]) => {
     try { const n = await f(); status('s' + k, 'ok', `${n.toLocaleString()} readings`); }
@@ -314,9 +375,20 @@ document.getElementById('inact').addEventListener('change', e => {
   document.getElementById('staleKey').hidden = document.getElementById('staleTxt').hidden = !showInactive;
 });
 document.getElementById('lyrL').addEventListener('change', e => e.target.checked ? lyrL.addTo(map) : lyrL.remove());
+function setRainUI() {
+  const on = document.getElementById('lyrR').checked;
+  document.getElementById('rainKey').hidden = document.getElementById('rainKeyH').hidden = !on;
+  document.getElementById('rainMode').hidden = !on || !summary;
+  rainMode = summary ? document.querySelector('input[name=rmode]:checked').value : 'v';
+  const note = document.getElementById('rainNote');
+  note.hidden = !on;
+  note.textContent = !summary ? 'Latest 15-minute totals.' : rainMode === 'v' ? 'Latest 15-minute totals.'
+    : 'Sums of the 15-minute totals collected' + (rainPartial() || (rainMode === 'h1' ? ' in the past hour.' : ' in the past 24 hours.'));
+}
+for (const r of document.querySelectorAll('input[name=rmode]')) r.addEventListener('change', e => { rainMode = e.target.value; restyle(); setRainUI(); });
 document.getElementById('lyrR').addEventListener('change', e => {
   e.target.checked ? lyrR.addTo(map) : lyrR.remove();
-  document.getElementById('rainKey').hidden = document.getElementById('rainKeyH').hidden = !e.target.checked;
+  setRainUI();
 });
 const panel = document.getElementById('panel'), tog = document.getElementById('toggle');
 if (matchMedia('(max-width:600px)').matches) { panel.classList.add('closed'); tog.textContent = 'Show'; tog.setAttribute('aria-expanded', false); }
