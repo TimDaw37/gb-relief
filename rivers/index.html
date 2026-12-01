@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GB river levels and rainfall</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{--ink:#1b2430;--mute:#5b6674;--line:#d5dce3;--panel:rgba(255,255,255,.96);
+  --c0:#b8864b;--c1:#8fb0c9;--c2:#2f6db3;--c3:#3d1a78;--cn:#a3a3a3;--rain:#0f8a8a}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink)}
+#map{position:absolute;inset:0;background:#d6e2e8}
+#panel{position:absolute;z-index:1000;top:10px;right:10px;width:300px;max-height:calc(100% - 20px);overflow:auto;
+  background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px;box-shadow:0 2px 10px rgba(0,0,0,.12)}
+#panel h1{font-size:17px;margin:0 0 2px;line-height:1.2}
+#panel .sub{color:var(--mute);font-size:12.5px;margin:0 0 10px}
+#panel h2{font-size:12.5px;margin:12px 0 4px;color:var(--mute);font-weight:600}
+label.tg{display:flex;gap:8px;align-items:center;min-height:30px;cursor:pointer}
+label.tg input{width:18px;height:18px;margin:0}
+.key{display:grid;grid-template-columns:18px 1fr;gap:3px 8px;align-items:center;font-size:13px}
+.dot{width:12px;height:12px;border-radius:50%;justify-self:center;border:1px solid rgba(0,0,0,.35)}
+.dot.stale{background:#fff!important;border:2px solid var(--cn)}
+.src{font-size:12.5px;display:grid;grid-template-columns:auto 1fr;gap:2px 8px}
+.src b{font-weight:600}
+.ok{color:#1d6b3a}.bad{color:#8a4b00}.wait{color:var(--mute)}
+.note{font-size:12px;color:var(--mute);margin-top:10px;border-top:1px solid var(--line);padding-top:8px}
+.note a{color:inherit}
+#toggle{display:none}
+.pop h3{margin:0 0 2px;font-size:15px}
+.pop .meta{color:var(--mute);font-size:12px;margin-bottom:6px}
+.pop .val{font-size:16px;font-weight:600}
+.pop .cat{display:inline-block;padding:1px 7px;border-radius:10px;font-size:12px;margin-left:6px;color:#fff}
+.pop .basis{font-size:11.5px;color:var(--mute);margin-top:6px}
+.pop svg{display:block;margin-top:6px}
+.pop a{color:#2f6db3}
+@media (max-width:600px){
+  #panel{left:8px;right:8px;width:auto;top:auto;bottom:8px;max-height:55%}
+  #panel.closed .body{display:none}
+  #toggle{display:block;position:absolute;right:10px;top:8px;border:1px solid var(--line);background:#fff;border-radius:6px;font-size:13px;padding:6px 10px;min-height:36px}
+}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="panel">
+  <button id="toggle" type="button" aria-expanded="true">Hide</button>
+  <h1>River levels and rainfall</h1>
+  <p class="sub">Great Britain, latest readings from the three national monitoring networks. <span id="updated"></span></p>
+  <div class="body">
+    <label class="tg"><input type="checkbox" id="lyrL" checked> River levels</label>
+    <label class="tg"><input type="checkbox" id="lyrR"> Rainfall, latest 15 minutes</label>
+    <h2>River level against the station's typical range</h2>
+    <div class="key">
+      <span class="dot" style="background:var(--c0)"></span><span>Below typical range</span>
+      <span class="dot" style="background:var(--c1)"></span><span>Within typical range</span>
+      <span class="dot" style="background:var(--c2)"></span><span>Above typical range</span>
+      <span class="dot" style="background:var(--c3)"></span><span>At or above highest level in the available record</span>
+      <span class="dot" style="background:var(--cn)"></span><span>No typical range available</span>
+      <span class="dot stale"></span><span>No reading in the last 24 hours</span>
+    </div>
+    <h2 id="rainKeyH" hidden>Rainfall</h2>
+    <div class="key" id="rainKey" hidden>
+      <span class="dot" style="background:#fff;border-color:var(--rain);width:7px;height:7px"></span><span>None</span>
+      <span class="dot" style="background:var(--rain);width:11px;height:11px"></span><span>0.2–1 mm</span>
+      <span class="dot" style="background:var(--rain);width:18px;height:18px"></span><span>4 mm or more</span>
+    </div>
+    <h2>Sources</h2>
+    <div class="src">
+      <b>England</b><span id="sEA" class="wait">loading…</span>
+      <b>Scotland</b><span id="sSEPA" class="wait">loading…</span>
+      <b>Wales</b><span id="sNRW" class="wait">loading…</span>
+    </div>
+    <p class="note">Readings are shown for interest and as published, without checking. Colours compare each reading with that station's own typical range and say nothing about flooding. For flood warnings see the
+      <a href="https://check-for-flooding.service.gov.uk/" target="_blank" rel="noopener">Environment Agency</a>,
+      <a href="https://floodline.sepa.org.uk/floodupdates/" target="_blank" rel="noopener">SEPA</a> and
+      <a href="https://naturalresources.wales/flooding/" target="_blank" rel="noopener">Natural Resources Wales</a>.<br>
+      Data: Environment Agency flood-monitoring API; SEPA; Natural Resources Wales. All under the Open Government Licence v3.0. Base map: <a href="https://timdaw37.github.io/gb-relief/" target="_blank" rel="noopener">GB Relief</a>.</p>
+  </div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://timdaw37.github.io/gb-relief/gbrelief.js"></script>
+<script>
+{
+const RELAY = 'https://gb-rivers-relay.tim-daw.workers.dev';   // NRW relay (Cloudflare Worker)
+const EA = 'https://environment.data.gov.uk/flood-monitoring';
+const SEPA = 'https://timeseries.sepa.org.uk/KiWIS/KiWIS?service=kisters&type=queryServices&datasource=0&format=json';
+const TIMEOUT = 20000, REFRESH = 15 * 60e3, STALE = 24 * 3600e3;
+const COL = ['#b8864b', '#8fb0c9', '#2f6db3', '#3d1a78'], NONE = '#a3a3a3', RAIN = '#0f8a8a';
+const CAT = ['Below typical range', 'Within typical range', 'Above typical range', 'At or above highest in record'];
+const NAME = { EA: 'Environment Agency', SEPA: 'SEPA', NRW: 'Natural Resources Wales' };
+
+// Every request carries a time limit, so one slow or dead source cannot stall the map.
+async function getJSON(url, ms = TIMEOUT) {
+  const c = new AbortController();
+  const t = setTimeout(() => c.abort(), ms);
+  try {
+    const r = await fetch(url, { signal: c.signal });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return await r.json();
+  } catch (e) {
+    throw new Error(e.name === 'AbortError' ? 'no response within ' + ms / 1000 + ' s' : (e.message || 'failed'));
+  } finally { clearTimeout(t); }
+}
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtT = t => new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const status = (id, cls, txt) => { const e = document.getElementById(id); e.className = cls; e.textContent = txt; };
+
+const map = L.map('map', { preferCanvas: true, minZoom: 5, maxZoom: 13, zoomSnap: 0.5 }).setView([54.6, -3.2], 6);
+GBRelief.layer('grey', { maxZoom: 13 }).addTo(map);
+const lyrL = L.layerGroup().addTo(map), lyrR = L.layerGroup();
+const renderer = L.canvas({ padding: 0.3 });
+
+let ST = null;                 // static station table
+const live = {};               // key -> {v, t}
+const markers = [];
+
+function classify(s, v) {
+  if (s.lo == null || s.hi == null || v == null) return -1;
+  if (s.rec != null && v >= s.rec) return 3;
+  if (v > s.hi) return 2;
+  if (v >= s.lo) return 1;
+  return 0;
+}
+
+function style(s) {
+  const r = live[s.src + ':' + s.key];
+  const stale = !r || Date.now() - Date.parse(r.t) > STALE;
+  if (s.kind === 'R') {
+    const mm = r && !stale ? r.v : null;
+    if (mm == null) return { radius: 2.5, color: NONE, weight: 1, fillOpacity: 0, opacity: 0.5 };
+    if (mm <= 0) return { radius: 2.5, color: RAIN, weight: 1, fillOpacity: 0, opacity: 0.8 };
+    return { radius: Math.min(14, 3 + 4 * Math.sqrt(mm)), color: '#075f5f', weight: 0.6, fillColor: RAIN, fillOpacity: 0.75 };
+  }
+  if (stale) return { radius: 3.5, color: NONE, weight: 1.5, fillColor: '#fff', fillOpacity: 0.9, opacity: 0.8 };
+  const c = classify(s, r.v);
+  return { radius: c >= 2 ? 6 : 4.5, color: 'rgba(0,0,0,.45)', weight: 0.6, fillColor: c < 0 ? NONE : COL[c], fillOpacity: 0.95 };
+}
+
+function restyle() { for (const m of markers) m.setStyle(style(m.st)); }
+
+function build() {
+  for (const s of ST.stations) {
+    const m = L.circleMarker([s.lat, s.lon], { renderer, ...style(s) });
+    m.st = s;
+    m.bindPopup(() => popup(s), { maxWidth: 340, minWidth: 300 });
+    m.on('popupopen', e => chart(s, e.popup));
+    (s.kind === 'R' ? lyrR : lyrL).addLayer(m);
+    markers.push(m);
+  }
+}
+
+function basis(s) {
+  if (s.kind === 'R') return 'Rainfall total for the 15 minutes ending at the time shown.';
+  if (s.lo == null) return s.src === 'NRW' ? 'Typical range not yet calculated for this station.' : 'No typical range is available for this station.';
+  if (s.src === 'EA') return 'Typical range and highest reading on record as published by the Environment Agency.';
+  if (s.src === 'SEPA') return `Typical range = 5th to 95th percentiles of daily mean level since ${s.since} (SEPA data). Highest = largest annual maximum in SEPA's record.`;
+  return 'Typical range = 5th to 95th percentiles of 15-minute readings over the past 12 months (NRW data). Highest = 12-month maximum; the live NRW service carries no longer record.';
+}
+function url(s) {
+  if (s.src === 'EA') return s.kind === 'R' ? `https://check-for-flooding.service.gov.uk/rainfall-station/${s.ref}`
+    : /^r\d/.test(s.ref) ? `https://check-for-flooding.service.gov.uk/station/${s.ref.slice(1)}` : `${EA}/id/stations/${s.ref}`;
+  if (s.src === 'SEPA') return s.kind === 'R' ? 'https://rainfall.sepa.org.uk/' : 'https://waterlevels.sepa.org.uk/';
+  return `https://rivers-and-seas.naturalresources.wales/station/${s.ref}`;
+}
+
+function popup(s) {
+  const r = live[s.src + ':' + s.key];
+  const u = s.kind === 'R' ? 'mm' : 'm';
+  let val = 'No current reading';
+  if (r) {
+    const old = Date.now() - Date.parse(r.t) > STALE;
+    const c = s.kind === 'L' && !old ? classify(s, r.v) : -1;
+    val = `<span class="val">${esc(r.v.toFixed(s.kind === 'R' ? 1 : 2))} ${u}</span>` +
+      (c >= 0 ? `<span class="cat" style="background:${COL[c]};color:${c === 1 ? '#13304a' : '#fff'}">${CAT[c]}</span>` : '') +
+      `<div class="meta">${esc(fmtT(r.t))}${old ? ' (more than 24 hours old, not classified)' : ''}</div>`;
+  }
+  const range = s.kind === 'L' && s.lo != null
+    ? `<div class="meta">Typical range ${s.lo.toFixed(2)}–${s.hi.toFixed(2)} m${s.rec != null ? `; highest ${s.rec.toFixed(2)} m${s.recNote ? ' (' + esc(s.recNote) + ')' : ''}` : ''}</div>` : '';
+  return `<div class="pop"><h3>${esc(s.name)}</h3>
+    <div class="meta">${s.river ? esc(s.river) + ' · ' : ''}${s.kind === 'R' ? 'Rain gauge' : 'River level'} · ${NAME[s.src]}</div>
+    ${val}${range}<div class="chart meta">Loading the last five days…</div>
+    <div class="basis">${esc(basis(s))} <a href="${esc(url(s))}" target="_blank" rel="noopener">${s.src === 'SEPA' ? 'SEPA ' + (s.kind === 'R' ? 'rainfall' : 'water levels') + ' site' : 'Station page'}</a></div></div>`;
+}
+
+async function history(s) {
+  const since = new Date(Date.now() - 5 * 86400e3);
+  if (s.src === 'EA') {
+    const d = await getJSON(`${EA}/id/measures/${s.key}/readings?since=${since.toISOString().slice(0, 19)}Z&_sorted&_limit=2000`);
+    return d.items.map(i => [Date.parse(i.dateTime), +i.value]).reverse();
+  }
+  if (s.src === 'SEPA') {
+    const d = await getJSON(`${SEPA}&request=getTimeseriesValues&ts_id=${s.key}&period=P5D&returnfields=Timestamp,Value`);
+    return (d[0]?.data || []).filter(x => x[1] != null).map(x => [Date.parse(x[0]), +x[1]]);
+  }
+  const [loc, par] = s.key.split('_');
+  const d = await getJSON(`${RELAY}/history?location=${loc}&parameter=${par}`);
+  return (d.parameterReadings || []).filter(x => Date.parse(x.time) >= +since && x.value != null).map(x => [Date.parse(x.time), +x.value]);
+}
+
+async function chart(s, pop) {
+  const box = pop.getElement()?.querySelector('.chart');
+  if (!box) return;
+  let pts;
+  try { pts = await history(s); } catch (e) { box.textContent = 'Recent readings unavailable: ' + e.message; return; }
+  if (!pts.length) { box.textContent = 'No readings in the last five days.'; return; }
+  const W = 300, H = 130, P = { l: 34, r: 6, t: 6, b: 18 };
+  const t0 = pts[0][0], t1 = Math.max(pts[pts.length - 1][0], t0 + 1);
+  const isR = s.kind === 'R';
+  let lo = Math.min(...pts.map(p => p[1])), hi = Math.max(...pts.map(p => p[1]));
+  if (isR) lo = 0;
+  if (!isR && s.lo != null) { lo = Math.min(lo, s.lo); hi = Math.max(hi, s.hi); }
+  if (hi - lo < 0.05) { hi += 0.05; lo -= isR ? 0 : 0.05; }
+  const pad = (hi - lo) * 0.08; if (!isR) lo -= pad; hi += pad;
+  const x = t => P.l + (t - t0) / (t1 - t0) * (W - P.l - P.r);
+  const y = v => H - P.b - (v - lo) / (hi - lo) * (H - P.t - P.b);
+  let g = '';
+  if (!isR && s.lo != null) g += `<rect x="${P.l}" y="${y(s.hi)}" width="${W - P.l - P.r}" height="${Math.max(0, y(s.lo) - y(s.hi))}" fill="#8fb0c9" opacity=".25"/>`;
+  if (!isR && s.rec != null && s.rec <= hi) g += `<line x1="${P.l}" x2="${W - P.r}" y1="${y(s.rec)}" y2="${y(s.rec)}" stroke="#3d1a78" stroke-dasharray="4 3"/>`;
+  if (isR) {
+    const bw = Math.max(1, (W - P.l - P.r) / pts.length * 0.9);
+    for (const [t, v] of pts) if (v > 0) g += `<rect x="${x(t) - bw}" y="${y(v)}" width="${bw}" height="${y(0) - y(v)}" fill="${RAIN}"/>`;
+  } else {
+    g += `<polyline fill="none" stroke="#1b2430" stroke-width="1.4" points="${pts.map(p => x(p[0]).toFixed(1) + ',' + y(p[1]).toFixed(1)).join(' ')}"/>`;
+  }
+  const ax = [lo + pad * !isR, hi - pad * !isR].map(v => `<text x="${P.l - 4}" y="${y(v) + 4}" text-anchor="end" font-size="10" fill="#5b6674">${v.toFixed(isR ? 1 : 2)}</text>`).join('');
+  const days = []; for (let d = new Date(t0); d <= t1; d.setDate(d.getDate() + 1)) { const m = new Date(d); m.setHours(0, 0, 0, 0); if (+m > t0) days.push(+m); }
+  const dx = days.map(d => `<line x1="${x(d)}" x2="${x(d)}" y1="${P.t}" y2="${H - P.b}" stroke="#d5dce3"/><text x="${x(d) + 2}" y="${H - 5}" font-size="10" fill="#5b6674">${new Date(d).toLocaleDateString('en-GB', { weekday: 'short' })}</text>`).join('');
+  box.className = 'chart';
+  box.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Readings over the last five days">${dx}${g}${ax}
+    <line x1="${P.l}" x2="${W - P.r}" y1="${H - P.b}" y2="${H - P.b}" stroke="#9aa5b1"/></svg>
+    <div class="meta">${isR ? '15-minute totals, mm' : 'Level, m' + (s.lo != null ? '; shaded band = typical range' : '') + (s.rec != null && s.rec <= hi ? '; dashed = highest in record' : '')}</div>`;
+}
+
+// ---- live readings -------------------------------------------------------------------------
+async function loadEA() {
+  const [lv, rn] = await Promise.all([
+    getJSON(`${EA}/data/readings?latest&parameter=level`, 30000),
+    getJSON(`${EA}/data/readings?latest&parameter=rainfall`, 30000)]);
+  let n = 0;
+  for (const i of [...lv.items, ...rn.items]) {
+    const k = i.measure.split('/').pop();
+    if (typeof i.value !== 'number') continue;
+    live['EA:' + k] = { v: i.value, t: i.dateTime }; n++;
+  }
+  return n;
+}
+async function loadSEPA() {
+  // Requested in chunks of 100 series: very long URLs are refused, and SEPA's server sometimes answers
+  // with a gateway error, so each chunk gets one retry.
+  const keys = ST.stations.filter(s => s.src === 'SEPA').map(s => s.key), chunks = [];
+  for (let i = 0; i < keys.length; i += 100) chunks.push(keys.slice(i, i + 100).join(','));
+  const url = c => `${SEPA}&request=getTimeseriesValueLayer&ts_id=${c}&returnfields=ts_id,timestamp,ts_value`;
+  const req = c => getJSON(url(c)).catch(() => new Promise(r => setTimeout(r, 3000)).then(() => getJSON(url(c))));
+  const res = await Promise.allSettled(chunks.map(req));
+  if (res.every(r => r.status === 'rejected')) throw res[0].reason;
+  let n = 0;
+  for (const i of res.flatMap(r => r.status === 'fulfilled' ? r.value : [])) {
+    if (i.ts_value == null || !i.timestamp) continue;
+    live['SEPA:' + i.ts_id] = { v: +i.ts_value, t: i.timestamp }; n++;
+  }
+  const bad = res.filter(r => r.status === 'rejected').length;
+  if (bad) n = n + ' (' + bad + ' of ' + res.length + ' requests failed)';
+  return n;
+}
+async function loadNRW() {
+  const d = await getJSON(`${RELAY}/latest`);
+  let n = 0;
+  for (const s of d) for (const p of s.parameters || []) {
+    if (p.latestValue == null || !p.latestTime) continue;
+    live[`NRW:${s.location}_${p.parameter}`] = { v: +p.latestValue, t: p.latestTime }; n++;
+  }
+  return n;
+}
+
+async function refresh() {
+  const jobs = { EA: loadEA, SEPA: loadSEPA, NRW: loadNRW };
+  await Promise.all(Object.entries(jobs).map(async ([k, f]) => {
+    try { const n = await f(); status('s' + k, 'ok', `${n.toLocaleString()} readings`); }
+    catch (e) { status('s' + k, 'bad', 'unavailable (' + e.message + ')'); }
+    restyle();
+  }));
+  document.getElementById('updated').textContent = 'Updated ' + new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + '; refreshes every 15 minutes.';
+}
+
+document.getElementById('lyrL').addEventListener('change', e => e.target.checked ? lyrL.addTo(map) : lyrL.remove());
+document.getElementById('lyrR').addEventListener('change', e => {
+  e.target.checked ? lyrR.addTo(map) : lyrR.remove();
+  document.getElementById('rainKey').hidden = document.getElementById('rainKeyH').hidden = !e.target.checked;
+});
+const panel = document.getElementById('panel'), tog = document.getElementById('toggle');
+if (matchMedia('(max-width:600px)').matches) { panel.classList.add('closed'); tog.textContent = 'Show'; tog.setAttribute('aria-expanded', false); }
+tog.addEventListener('click', () => { const c = panel.classList.toggle('closed'); tog.textContent = c ? 'Show' : 'Hide'; tog.setAttribute('aria-expanded', !c); });
+
+getJSON('stations.json', 30000).then(d => {
+  ST = d; build(); refresh(); setInterval(refresh, REFRESH);
+}).catch(e => { for (const k of ['EA', 'SEPA', 'NRW']) status('s' + k, 'bad', 'station list failed to load (' + e.message + ')'); });
+}
+</script>
+</body>
+</html>
