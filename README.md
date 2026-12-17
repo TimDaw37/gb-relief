@@ -14,8 +14,12 @@ Shaded relief and bedrock geology maps of Great Britain and the surrounding sea 
 | Grey hillshade | [JPG](images/gb-grey-1000px.jpg) | [JPG](images/gb-grey-3500px.jpg) · [PNG](images/gb-grey-3500px.png) | [JPG](images/gb-grey-7000px.jpg) · [PNG](images/gb-grey-7000px.png) |
 | Elevation and depth tint | [JPG](images/gb-tint-1000px.jpg) | [JPG](images/gb-tint-3500px.jpg) · [PNG](images/gb-tint-3500px.png) | [JPG](images/gb-tint-7000px.jpg) · [PNG](images/gb-tint-7000px.png) |
 | Bedrock geology on relief | [JPG](images/gb-geology-1000px.jpg) | [JPG](images/gb-geology-3500px.jpg) · [PNG](images/gb-geology-3500px.png) | [JPG](images/gb-geology-7000px.jpg) · [PNG](images/gb-geology-7000px.png) |
+| Red–cyan 3D, grey hillshade | [JPG](images/gb-grey-anaglyph-1000px.jpg) · [PNG](images/gb-grey-anaglyph-1000px.png) | [JPG](images/gb-grey-anaglyph-3500px.jpg) · [PNG](images/gb-grey-anaglyph-3500px.png) | – |
+| Red–cyan 3D, relief and sea floor | [JPG](images/gb-relief-anaglyph-1000px.jpg) · [PNG](images/gb-relief-anaglyph-1000px.png) | [JPG](images/gb-relief-anaglyph-3500px.jpg) · [PNG](images/gb-relief-anaglyph-3500px.png) | – |
 
 All images are on the British National Grid (EPSG:27700). Vertical exaggeration is 3.5×, 3× and 2.5× respectively. Each image carries its title, scale bar and the full data credits.
+
+**Red–cyan 3D.** View with red–cyan glasses, red lens over the left eye. The method is the one used in LiDAR Lens: each eye's picture is shifted sideways in proportion to the height, and the two are combined with the least-squares colour matrices of Dubois (2001, *Proc. IEEE ICASSP* 3, 1661–1664). Sea level sits at the screen, so land comes forward and the sea floor sinks back. The total sideways shift reaches 1.8% of the image width at the highest ground, capped with tanh so the mountains stay easy to fuse, and each eye's shift may change by at most 0.75 px per pixel along a row, so a cliff never folds the picture. The JPEGs are saved without colour subsampling, which would blur the red and cyan fringes. Grey gives the cleaner stereo picture, because part of the colour is lost in red–cyan. Scripts: `scripts/anaglyph/` (`from_sheets.py` rebuilds the 100 m grids from `data/`; `render_ana.py WIDTH VARIANT EXAG`). The interactive map has the same option under Style, with three depths and an invert switch; there the middle height of the area in view sits at the screen and the depth is scaled to the range of heights in view.
 
 ## Britain and Ireland
 

@@ -87,6 +87,13 @@ select,input[type=text]{width:100%;padding:7px 8px;border:1px solid var(--line);
     <label class="chk"><input type="checkbox" id="exAuto"> Automatic (more at small scales)</label>
     <label class="chk"><input type="checkbox" id="seabed"> Sea floor (EMODnet bathymetry)</label>
     <label class="chk"><input type="checkbox" id="water"> Inland water and foreshore</label>
+    <label class="chk" title="Red–cyan stereo from the heights: view with red–cyan glasses, red lens over the left eye. Higher ground comes out of the screen."><input type="checkbox" id="ana"> Red–cyan 3D (glasses needed)</label>
+    <div id="anaSet" style="display:none">
+      <label class="h">3D depth</label>
+      <div class="seg" id="anaDepth"><button data-v="low">Low</button><button data-v="medium">Medium</button><button data-v="strong">Strong</button></div>
+      <label class="chk" title="Swap the depth: for cyan-left glasses, or to bring hollows forward"><input type="checkbox" id="anaInv"> Invert depth</label>
+      <p class="note">Red lens over the left eye. The middle height of the area in view sits at the screen; higher ground comes forward and the sea floor sinks back. The depth is scaled to the range of heights in view, so it is a picture of shape, not a measure. Grey shows it most clearly, because colour is partly lost in red–cyan.</p>
+    </div>
     <p class="note" id="geoNote" style="display:none">Bedrock by period (BGS Geology 625k). Felsic and mafic intrusions shown separately. Tap the map to read the unit.</p>
   </div>
   <div class="sec" id="sec-goto">
@@ -118,6 +125,7 @@ select,input[type=text]{width:100%;padding:7px 8px;border:1px solid var(--line);
     <p><b>Coast and water.</b> Land is clipped to mean high water and inland water and foreshore are taken from OS Open Zoomstack. Contains OS data © Crown copyright and database right 2026.</p>
     <p><b>Geology.</b> BGS Geology 625k (DiGMapGB-625) bedrock, coloured by period with the international chronostratigraphic chart colours. Contains British Geological Survey materials © UKRI. Open Government Licence v3.0.</p>
     <p><b>Method.</b> Hillshade from central-difference slopes with a weighted four-direction sun (or a single sun), on a hypsometric tint. Heights are shown to 0.25 m. The finest grid here is 100 m; for the full 1 m LiDAR open <a href="https://lidarlens.sarsen.org/" id="lensLink2">LiDAR Lens</a>.</p>
+    <p><b>Red–cyan 3D.</b> As in LiDAR Lens: each eye's picture is shifted sideways in proportion to the height (about the middle height of the area in view, capped so the highest ground stays comfortable to look at), and the two are combined with the least-squares colour matrices of Dubois, E. (2001) A projection method to generate anaglyph stereo images, Proc. IEEE ICASSP 3, 1661–1664. Red lens over the left eye. The shift is horizontal only.</p>
     <p><b>Downloads and tiles.</b> Ready-made images of the whole of Great Britain and Web Mercator base-map tiles: <a href="https://github.com/TimDaw37/gb-relief">github.com/TimDaw37/gb-relief</a>. Maps CC BY 4.0.</p>
     <p>Tim Daw · <a href="https://www.sarsen.org/">sarsen.org</a></p>
   </div>
@@ -137,7 +145,7 @@ function sheet(res,i,j){
     const out={w:bm.width,h:bm.height,H,C};bm.close();return out})();
   p.catch(()=>cache.delete(k));cache.set(k,p);while(cache.size>MAXC)cache.delete(cache.keys().next().value);return p}
 async function mosaic(res,c0,r0,w,h){
-  const SW=META.sheetW,SH=META.sheetH,W=w+2,HH=h+2,Hm=new Float32Array(W*HH),Cm=new Uint8Array(W*HH),gc0=c0-1,gr0=r0-1;
+  const SW=META.sheetW,SH=META.sheetH,W=w+2,HH=h+2,Hm=new Float32Array(W*HH),Cm=new Uint8Array(W*HH).fill(255),gc0=c0-1,gr0=r0-1;
   const i0=Math.floor(gc0/SW),i1=Math.floor((gc0+W-1)/SW),j0=Math.floor(gr0/SH),j1=Math.floor((gr0+HH-1)/SH),jobs=[];
   for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++)jobs.push(sheet(res,i,j).then(s=>({i,j,s})));
   for(const {i,j,s} of await Promise.all(jobs)){if(!s)continue;
@@ -185,7 +193,36 @@ function shade(m,res,S){
       else{let k=Math.round(hv)+2000;k=k<0?0:k>2008?2008:k;const f=S.mode==='tint'?1:(.62+.45*sh);R=BL[k*3]*f;G=BL[k*3+1]*f;B=BL[k*3+2]*f}
       if(c===1&&wet){if(grey){R=R*.55+228*.45;G=G*.55+228*.45;B=B*.55+228*.45}else{R=R*.55+236*.45;G=G*.55+226*.45;B=B*.55+200*.45}}}
     out[o]=R;out[o+1]=G;out[o+2]=B;out[o+3]=255}}
+  if(S.ana)anaglyph(out,w,h,Hm,Cm,W,S);
   return new ImageData(out,w,h)}
+// Red–cyan 3D, by the LiDAR Lens method: each eye's picture is shifted sideways by the height, and the two are combined
+// with the Dubois (2001) least-squares colour matrices. Red lens on the LEFT eye. The median height of the area drawn sits
+// at the screen; higher ground comes forward. Total disparity is capped with tanh at S.anaD output pixels, scaled to the
+// spread of heights in view, and each eye's shift may change by at most 0.75 px per px along a row, so a cliff never
+// folds the picture. S.anaF = output (screen or export) pixels per grid cell.
+const DUL=[0.4561,-0.0400822,-0.0152161,0.500484,-0.0378246,-0.0205971,0.176381,-0.0157589,-0.00546856];
+const DUR=[-0.0434706,0.378476,-0.0721527,-0.0879388,0.73364,-0.112961,-0.00155529,-0.0184503,1.2264];
+function anaglyph(out,w,h,Hm,Cm,W,S){
+  const n=w*h,step=Math.max(1,Math.round(Math.sqrt(n/40000))),hs=[];
+  for(let y=0;y<h;y+=step)for(let x=0;x<w;x+=step){const i=(y+1)*W+x+1;if(Cm[i]!==3&&Cm[i]!==255)hs.push(Hm[i])}
+  if(hs.length<16)return;
+  hs.sort((a,b)=>a-b);const ref=hs[(hs.length-1)>>1];const dv=hs.map(v=>Math.abs(v-ref)).sort((a,b)=>a-b);
+  const Hs=Math.max(15,dv[Math.floor(dv.length*0.95)]);
+  const k=(S.anaInv?-1:1)*0.5*S.anaD/Math.max(S.anaF,1e-6),half=new Float32Array(n);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=(y+1)*W+x+1;let v;
+    if(Cm[i]===3||Cm[i]===255)v=0;else{const hh=(4*Hm[i]+Hm[i-1]+Hm[i+1]+Hm[i-W]+Hm[i+W])/8;v=k*Math.tanh(1.2*(hh-ref)/Hs)}
+    half[y*w+x]=v}
+  const lim=0.75;   // 0.75 output px per output px is also 0.75 cells per cell
+  for(let y=0;y<h;y++){const r=y*w;
+    for(let x=1;x<w;x++){const p=half[r+x-1];if(half[r+x]>p+lim)half[r+x]=p+lim;else if(half[r+x]<p-lim)half[r+x]=p-lim}
+    for(let x=w-2;x>=0;x--){const p=half[r+x+1];if(half[r+x]>p+lim)half[r+x]=p+lim;else if(half[r+x]<p-lim)half[r+x]=p-lim}}
+  const src=out.slice();
+  const at=(r,fx,c,x)=>{if(fx<1||fx>w-2)return src[(r+x)*4+c];const x0=fx|0,t=fx-x0,o=(r+x0)*4+c;return src[o]+(src[o+4]-src[o])*t};
+  for(let y=0;y<h;y++){const r=y*w;for(let x=0;x<w;x++){const d=half[r+x],xl=x-d,xr=x+d,o=(r+x)*4;
+    const lr=at(r,xl,0,x)/255,lg=at(r,xl,1,x)/255,lb=at(r,xl,2,x)/255,rr=at(r,xr,0,x)/255,rg=at(r,xr,1,x)/255,rb=at(r,xr,2,x)/255;
+    out[o]=255*(DUL[0]*lr+DUL[3]*lg+DUL[6]*lb+DUR[0]*rr+DUR[3]*rg+DUR[6]*rb);
+    out[o+1]=255*(DUL[1]*lr+DUL[4]*lg+DUL[7]*lb+DUR[1]*rr+DUR[4]*rg+DUR[7]*rb);
+    out[o+2]=255*(DUL[2]*lr+DUL[5]*lg+DUL[8]*lb+DUR[2]*rr+DUR[5]*rg+DUR[8]*rb)}}}
 onmessage=async e=>{const m=e.data;try{
   if(m.op==='init'){META=m.meta;BASE=m.base;HOFF=META.hoff||100;postMessage({id:m.id,ok:1});return}
   if(m.op==='render'){const mo=await mosaic(m.res,m.c0,m.r0,m.w,m.h);const im=shade(mo,m.res,m.S);
@@ -209,7 +246,9 @@ const call=(m,t)=>new Promise((res,rej)=>{const id=++seq;pend.set(id,{res,rej});
 await call({op:'init',meta:META,base:new URL('./',location.href).href});
 
 // ---------- state
-const S={mode:'relief',pal:'atlas',light:'multi',az:315,alt:40,ex:3,exAuto:true,water:true,seabed:true};
+const S={mode:'relief',pal:'atlas',light:'multi',az:315,alt:40,ex:3,exAuto:true,water:true,seabed:true,ana:false,anaDepth:'medium',anaInv:false};
+const ANAD={low:14,medium:22,strong:30};   // red–cyan: total disparity at the extremes of the view, CSS px
+const anaS=(res,f)=>({anaF:f,anaD:ANAD[S.anaDepth]});
 const AUTOEX={100:2.5,200:3,400:3.5,800:4};
 const exFor=res=>S.exAuto?AUTOEX[res]:S.ex;
 let dpr=Math.min(window.devicePixelRatio||1,2),cw=0,ch=0;
@@ -230,20 +269,20 @@ function drawGeo(g){if(!g)return;const dx=(g.E0-(view.E-cw/2*view.s))/view.s,dy=
 function draw(){ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle=seaCol();ctx.fillRect(0,0,cw,ch);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
   drawGeo(base);if(detail&&detail.gen===gen&&detail.res<800)drawGeo(detail);if(exportOpen)placeFrame()}
 function levelFor(mpp,maxPx,wM,hM){let res=LEVELS.filter(l=>l<=mpp).pop()||100;while(res<800&&(wM/res)*(hM/res)>maxPx)res*=2;return res}
-async function renderBase(){const g=gen;const r=await call({op:'render',res:800,c0:0,r0:0,w:875,h:1550,S:{...S,ex:exFor(800)}});if(g!==gen){r.bm.close();return}
+async function renderBase(){const g=gen;const r=await call({op:'render',res:800,c0:0,r0:0,w:875,h:1550,S:{...S,ex:exFor(800),...anaS(800,800/view.s)}});if(g!==gen){r.bm.close();return}
   if(base)base.bm.close();base={bm:r.bm,E0:X0,N0:Y0,res:800,w:875,h:1550};draw()}
 let busy=0;function status(t){const el=$('#status');el.textContent=t||'';el.style.display=t?'block':'none'}
 async function renderDetail(){const g=gen,mpp=view.s/dpr,mW=cw*view.s*1.4,mH=ch*view.s*1.4;
   const res=levelFor(mpp,9e6,mW,mH);if(res>=800){detail=null;draw();return}
   const El=Math.max(XMIN,view.E-mW/2),Nt=Math.min(YMAX,view.N+mH/2),Er=Math.min(XMAX,view.E+mW/2),Nb=Math.max(YMIN,view.N-mH/2);
   const c0=Math.floor((El-X0)/res),r0=Math.floor((Y0-Nt)/res),w=Math.ceil((Er-El)/res)+1,h=Math.ceil((Nt-Nb)/res)+1;
-  if(detail&&detail.gen===g&&detail.res===res&&detail.c0<=c0&&detail.r0<=r0&&detail.c0+detail.w>=c0+w&&detail.r0+detail.h>=r0+h)return;
+  if(detail&&detail.gen===g&&detail.res===res&&(!S.ana||detail.s===view.s)&&detail.c0<=c0&&detail.r0<=r0&&detail.c0+detail.w>=c0+w&&detail.r0+detail.h>=r0+h)return;
   busy++;const tm=setTimeout(()=>status('Loading '+res+' m terrain…'),400);
-  try{const r=await call({op:'render',res,c0,r0,w,h,S:{...S,ex:exFor(res)}});
-    if(g!==gen){r.bm.close();return}if(detail)detail.bm.close();detail={bm:r.bm,E0:X0+c0*res,N0:Y0-r0*res,res,w,h,c0,r0,gen:g};draw()}
+  const sNow=view.s;try{const r=await call({op:'render',res,c0,r0,w,h,S:{...S,ex:exFor(res),...anaS(res,res/sNow)}});
+    if(g!==gen){r.bm.close();return}if(detail)detail.bm.close();detail={bm:r.bm,E0:X0+c0*res,N0:Y0-r0*res,res,w,h,c0,r0,gen:g,s:sNow};draw()}
   catch(e){status('Could not load terrain: '+e.message);setTimeout(()=>status(''),4000)}
   finally{clearTimeout(tm);if(--busy===0&&$('#status').textContent.startsWith('Loading'))status('')}}
-function settle(){clearTimeout(timer);timer=setTimeout(()=>{renderDetail();updateLens();if(exportOpen)updateInfo()},160)}
+let baseS=0;function settle(){clearTimeout(timer);timer=setTimeout(()=>{if(S.ana&&baseS!==view.s){baseS=view.s;renderBase()}renderDetail();updateLens();if(exportOpen)updateInfo()},160)}
 function restyle(){gen++;if(detail){detail.bm.close();detail=null}renderBase();renderDetail();syncUI()}
 
 // ---------- interaction
@@ -312,13 +351,13 @@ $('#pal').onchange=e=>{S.pal=e.target.value;restyle()};
 let slT=0;const slider=(id,key,fmtv)=>{const el=$('#'+id);el.oninput=()=>{S[key]=+el.value;$('#'+id+'O').textContent=fmtv(S[key]);clearTimeout(slT);slT=setTimeout(restyle,120)}};
 slider('az','az',v=>v+'°');slider('alt','alt',v=>v+'°');slider('ex','ex',v=>v+'×');
 $('#ex').addEventListener('input',()=>{S.exAuto=false;$('#exAuto').checked=false});
-$('#exAuto').onchange=e=>{S.exAuto=e.target.checked;restyle()};$('#water').onchange=e=>{S.water=e.target.checked;restyle()};$('#seabed').onchange=e=>{S.seabed=e.target.checked;restyle()};
+$('#exAuto').onchange=e=>{S.exAuto=e.target.checked;restyle()};$('#ana').onchange=e=>{S.ana=e.target.checked;baseS=view.s;restyle()};$('#anaInv').onchange=e=>{S.anaInv=e.target.checked;baseS=view.s;restyle()};seg('anaDepth','anaDepth',()=>{baseS=view.s;restyle()});$('#water').onchange=e=>{S.water=e.target.checked;restyle()};$('#seabed').onchange=e=>{S.seabed=e.target.checked;restyle()};
 function syncUI(){document.querySelectorAll('#mode button').forEach(b=>b.classList.toggle('on',b.dataset.v===S.mode));
   document.querySelectorAll('#light button').forEach(b=>b.classList.toggle('on',b.dataset.v===S.light));
   document.querySelectorAll('#fFmt button').forEach(b=>b.classList.toggle('on',b.dataset.v===fmt));
   $('#pal').value=S.pal;$('#palWrap').style.display=(S.mode==='relief'||S.mode==='tint')?'block':'none';$('#geoNote').style.display=S.mode==='geology'?'block':'none';
   $('#az').value=S.az;$('#azO').textContent=S.az+'°';$('#alt').value=S.alt;$('#altO').textContent=S.alt+'°';
-  const curRes=detail&&detail.gen===gen?detail.res:800;$('#ex').value=S.exAuto?exFor(curRes):S.ex;$('#exO').textContent=(S.exAuto?exFor(curRes):S.ex)+'×';$('#exAuto').checked=S.exAuto;$('#water').checked=S.water;$('#seabed').checked=S.seabed;
+  const curRes=detail&&detail.gen===gen?detail.res:800;$('#ex').value=S.exAuto?exFor(curRes):S.ex;$('#exO').textContent=(S.exAuto?exFor(curRes):S.ex)+'×';$('#exAuto').checked=S.exAuto;$('#water').checked=S.water;$('#seabed').checked=S.seabed;$('#ana').checked=S.ana;$('#anaInv').checked=S.anaInv;$('#anaSet').style.display=S.ana?'block':'none';document.querySelectorAll('#anaDepth button').forEach(b=>b.classList.toggle('on',b.dataset.v===S.anaDepth));
   $('#brandSub').textContent={relief:'Shaded relief',grey:'Shaded relief',tint:'Elevation',geology:'Bedrock geology on shaded relief'}[S.mode]+' from open LiDAR';
   const dis=S.mode==='tint';['az','alt','ex'].forEach(i=>$('#'+i).disabled=dis)}
 
@@ -346,7 +385,7 @@ function overlay(x,W,H,p,ex){const u=Math.min(W,H)/1000,pos=$('#fPos').value,pw=
   const title=$('#fTitle').value.trim(),sub=$('#fSub').value.trim()||({relief:'Shaded relief',grey:'Shaded relief',tint:'Elevation',geology:'Bedrock geology on shaded relief'}[S.mode]);
   const fT=Math.max(14,30*u),fS=Math.max(10,13*u),fC=Math.max(8.5,9.5*u),ink=S.pal==='night'&&S.mode!=='grey'?'#e8ecef':'#26323c';
   const lines=[];x.font=`${fC}px 'Source Sans 3',sans-serif`;credits().forEach(c=>{wrap(x,c,pw-2*pad).forEach(l=>lines.push(l));lines.push('')});lines.pop();
-  const subs=[sub,`${Math.round(p.mpp)} m per pixel · British National Grid`+(S.mode==='tint'?'':` · vertical exaggeration ${ex}×`)];
+  const subs=[sub,...(S.ana?['Red–cyan 3D: red lens over the left eye']:[]),`${Math.round(p.mpp)} m per pixel · British National Grid`+(S.mode==='tint'?'':` · vertical exaggeration ${ex}×`)];
   const legend=S.mode==='geology'?UNITS.slice(1,17):[];const lr=Math.ceil(legend.length/2);
   let h=pad+(title?fT*1.25:0)+subs.length*fS*1.35+fS*0.6+(5*u+fC*1.6)+fS*0.8+(S.seabed&&S.mode!=='grey'?fC*4.5:0)+(legend.length?lr*fC*1.5+fC*.8:0)+lines.length*fC*1.3+pad;
   const bx=pos[1]==='r'?W-pw-18*u:18*u,by=pos[0]==='t'?18*u:H-h-18*u;
@@ -367,12 +406,12 @@ setTimeout(getDL,500);
 $('#saveBtn').onclick=async()=>{const b=$('#saveBtn');b.disabled=true;b.textContent='Rendering…';
   try{await document.fonts.ready;const p=exportPlan(),res=p.res,ex=exFor(res);
     const c0=Math.floor((p.E0-X0)/res)-1,r0=Math.floor((Y0-p.N0)/res)-1,w=Math.ceil((p.E1-p.E0)/res)+3,h=Math.ceil((p.N0-p.N1)/res)+3;
-    const r=await call({op:'render',res,c0,r0,w,h,S:{...S,ex}});
+    const r=await call({op:'render',res,c0,r0,w,h,S:{...S,ex,anaF:res/p.mpp,anaD:ANAD[S.anaDepth]*p.W/Math.max(1,frameRect().w)}});
     const oc=document.createElement('canvas');oc.width=p.W;oc.height=p.H;const x=oc.getContext('2d');x.imageSmoothingEnabled=true;x.imageSmoothingQuality='high';
     const sx=(p.E0-(X0+c0*res))/res,sy=((Y0-r0*res)-p.N0)/res;x.drawImage(r.bm,sx,sy,(p.E1-p.E0)/res,(p.N0-p.N1)/res,0,0,p.W,p.H);r.bm.close();
     overlay(x,p.W,p.H,p,ex);b.textContent='Saving…';
     const blob=await new Promise(rs=>oc.toBlob(rs,fmt==='png'?'image/png':'image/jpeg',0.92));
-    const name='great-britain-'+S.mode+'-'+p.W+'px.'+fmt;
+    const name='great-britain-'+S.mode+(S.ana?'-red-cyan':'')+'-'+p.W+'px.'+fmt;
     const D=window.claude?await getDL():null;
     if(D){try{await D.save({filename:name,data:blob})}catch(e){if(e&&e.code!=='declined')showShot(blob)}}
     else if(window.top===window.self){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},4000)}
