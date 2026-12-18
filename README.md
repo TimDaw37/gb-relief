@@ -49,7 +49,14 @@ The envelope of the BRITICE-CHRONO empirical reconstruction (all 1 ka slices, 31
 | With title, legend and credits | [JPG](images/ice-sheet/bi-ice-sheet-26ka-1200px.jpg) | [JPG](images/ice-sheet/bi-ice-sheet-26ka-2400px.jpg) · [PNG](images/ice-sheet/bi-ice-sheet-26ka-2400px.png) | [JPG](images/ice-sheet/bi-ice-sheet-26ka-6700px.jpg) · [PNG](images/ice-sheet/bi-ice-sheet-26ka-6700px.png) |
 | Without text | [JPG](images/ice-sheet/bi-ice-sheet-26ka-notext-1200px.jpg) | | [JPG](images/ice-sheet/bi-ice-sheet-26ka-notext-6700px.jpg) · [PNG](images/ice-sheet/bi-ice-sheet-26ka-notext-6700px.png) |
 
-Ice limits and palaeotopography: Clark, C.D., Ely, J.C., Fabel, D. & Bradley, S.L. 2022, BRITICE-CHRONO maps and GIS data of the last British-Irish Ice Sheet 31 to 15 ka, PANGAEA, doi:10.1594/PANGAEA.945729, CC BY 4.0; Clark et al. 2022, *Boreas* 51, 699–758, doi:10.1111/bor.12594. Scripts in `scripts/ice-sheet/`.
+**At 23 ka, with the modelled ice surface.** The time of greatest ice volume in the BRITICE-CHRONO model reconstruction, an ice-sheet model nudged to fit the mapped limits (Clark et al. 2022). The ice is drawn from the model's ice mask and ice-surface elevation (2.5 km grid), with contours of the ice surface every 500 m; the empirical 23 ka optimum limit is dotted for comparison, and the ground is the 23 ka glacio-isostatic palaeotopography (500 m grid), with the present coastline faint under the ice. In the red–cyan version (red lens over the left eye) the height of the surface seen, ice where there is ice, sets the depth: sea level sits at the screen, and heights are compressed with tanh so that the ice dome and the ice-free hills can both be fused. The British–Irish ice surface reaches about 2.0 km over the western Highlands; the Fennoscandian Ice Sheet at the eastern edge rises higher. The heights are model output, not measurements.
+
+| Version | 1200 px | 2400 px |
+|---|---|---|
+| Red–cyan 3D | [JPG](images/ice-sheet/bi-ice-sheet-23ka-red-cyan-1200px.jpg) · [PNG](images/ice-sheet/bi-ice-sheet-23ka-red-cyan-1200px.png) | [JPG](images/ice-sheet/bi-ice-sheet-23ka-red-cyan-2400px.jpg) · [PNG](images/ice-sheet/bi-ice-sheet-23ka-red-cyan-2400px.png) |
+| Flat | [JPG](images/ice-sheet/bi-ice-sheet-23ka-1200px.jpg) · [PNG](images/ice-sheet/bi-ice-sheet-23ka-1200px.png) | [JPG](images/ice-sheet/bi-ice-sheet-23ka-2400px.jpg) · [PNG](images/ice-sheet/bi-ice-sheet-23ka-2400px.png) |
+
+Ice limits and palaeotopography: Clark, C.D., Ely, J.C., Fabel, D. & Bradley, S.L. 2022, BRITICE-CHRONO maps and GIS data of the last British-Irish Ice Sheet 31 to 15 ka, PANGAEA, doi:10.1594/PANGAEA.945729, CC BY 4.0; Clark et al. 2022, *Boreas* 51, 699–758, doi:10.1111/bor.12594. Scripts in `scripts/ice-sheet/` (`render_23ka.py WIDTH` reads the PANGAEA Data S3, S4 and S5 files and Natural Earth land directly).
 
 ## Base-map tiles (Leaflet)
 
